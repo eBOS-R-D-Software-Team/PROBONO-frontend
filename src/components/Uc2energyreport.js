@@ -34,7 +34,20 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
 /* ─────────────────────────────────────────────────────────────
    CONFIG
 ───────────────────────────────────────────────────────────── */
-const INTERVAL_HOURS = 0.25;
+/** Fallback reading interval (15 min) — used only if it can't be detected */
+const DEFAULT_INTERVAL_HOURS = 0.25;
+
+/** Detect the reading interval (hours) from the median gap between timestamps */
+function detectIntervalHours(instants) {
+  const gaps = [];
+  for (let k = 1; k < instants.length; k++) {
+    const g = (instants[k].t - instants[k - 1].t) / 3_600_000;
+    if (g > 0 && Number.isFinite(g)) gaps.push(g);
+  }
+  if (!gaps.length) return DEFAULT_INTERVAL_HOURS;
+  gaps.sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
 
 const COLORS = {
   selfCons: "#22c55e",
@@ -79,8 +92,8 @@ function computeInstants(prodData, consData) {
   });
 }
 
-const energyKwh = (instants, key) =>
-  instants.reduce((s, i) => s + i[key] * INTERVAL_HOURS, 0);
+const energyKwh = (instants, key, ih) =>
+  instants.reduce((s, i) => s + i[key] * ih, 0);
 
 function dayOfWeekProfile(instants, key) {
   const buckets = Array.from({ length: 7 }, () => []);
@@ -90,17 +103,17 @@ function dayOfWeekProfile(instants, key) {
   );
 }
 
-function groupBy(instants, getKey) {
+function groupBy(instants, getKey, ih) {
   const map = new Map();
   for (const i of instants) {
     const k = getKey(i.t);
     if (!map.has(k)) map.set(k, { key: k, sc: 0, grid: 0, cons: 0, prod: 0, surplus: 0 });
     const g = map.get(k);
-    g.sc      += i.sc      * INTERVAL_HOURS;
-    g.grid    += i.grid    * INTERVAL_HOURS;
-    g.cons    += i.cons    * INTERVAL_HOURS;
-    g.prod    += i.prod    * INTERVAL_HOURS;
-    g.surplus += i.surplus * INTERVAL_HOURS;
+    g.sc      += i.sc      * ih;
+    g.grid    += i.grid    * ih;
+    g.cons    += i.cons    * ih;
+    g.prod    += i.prod    * ih;
+    g.surplus += i.surplus * ih;
   }
   return [...map.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
 }
@@ -166,20 +179,23 @@ const UC2EnergyReport = ({ datasets = [], startDate, endDate }) => {
     const instants = computeInstants(prodData, consData);
     if (!instants.length) return null;
 
+    // Reading interval detected from the data (15 min expected)
+    const ih = detectIntervalHours(instants);
+
     // Energy totals (kWh internally)
-    const totalCons    = energyKwh(instants, "cons");
-    const totalProd    = energyKwh(instants, "prod");
-    const totalSc      = energyKwh(instants, "sc");
-    const totalGrid    = energyKwh(instants, "grid");
-    const totalSurplus = energyKwh(instants, "surplus");
+    const totalCons    = energyKwh(instants, "cons", ih);
+    const totalProd    = energyKwh(instants, "prod", ih);
+    const totalSc      = energyKwh(instants, "sc", ih);
+    const totalGrid    = energyKwh(instants, "grid", ih);
+    const totalSurplus = energyKwh(instants, "surplus", ih);
 
     // Self-consumption %
     const scPctOverall = totalCons > 0 ? (totalSc / totalCons) * 100 : 0;
 
     // Seasonal solar-hours filter
     const solarInstants  = instants.filter((i) => isSolarHour(i.t));
-    const totalConsSolar = energyKwh(solarInstants, "cons");
-    const totalScSolar   = energyKwh(solarInstants, "sc");
+    const totalConsSolar = energyKwh(solarInstants, "cons", ih);
+    const totalScSolar   = energyKwh(solarInstants, "sc", ih);
     const scPctSolar     = totalConsSolar > 0 ? (totalScSolar / totalConsSolar) * 100 : 0;
 
     // Day-of-week profiles (kW — power averages)
@@ -191,13 +207,14 @@ const UC2EnergyReport = ({ datasets = [], startDate, endDate }) => {
     );
 
     // Period breakdowns (kWh internally, rendered as MWh)
-    const daily   = groupBy(instants, dayKey);
-    const weekly  = groupBy(instants, weekKey);
-    const monthly = groupBy(instants, monthKey);
+    const daily   = groupBy(instants, dayKey, ih);
+    const weekly  = groupBy(instants, weekKey, ih);
+    const monthly = groupBy(instants, monthKey, ih);
 
     const seasons = summariseSolarHours(startDate, endDate);
 
     return {
+      intervalMin: Math.round(ih * 60),
       totalCons, totalProd, totalSc, totalGrid, totalSurplus,
       scPctOverall, scPctSolar,
       dowProd, dowCons, dowSc, dowScPct,
@@ -622,6 +639,7 @@ const UC2EnergyReport = ({ datasets = [], startDate, endDate }) => {
         }}>
           ℹ️ All energy values presented in MWh (kWh shown as sublabel on totals). Day-of-week figures are
           power averages in kW. Self-consumption per timestamp is computed as min(production, consumption).
+          Energy = power × reading interval ({report.intervalMin} min, detected from the data). All times in UTC.
           Seasonal solar hours applied : winter 09–17,
           spring 08–18, summer 07–19, autumn 08–18.
         </p>

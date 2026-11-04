@@ -38,6 +38,20 @@ ChartJS.register(
   TimeScale
 );
 
+/* Fixed colour per measurement (blue / orange / purple) — stable across queries
+   and never green, so lines stay readable on top of the green layer. */
+const SERIES_COLORS = {
+  Total_Consumption: "#2563eb", // blue
+  Total_Production:  "#f97316", // orange
+  Grid:              "#7c3aed", // purple
+};
+
+const pad2 = (n) => String(n).padStart(2, "0");
+/** "yyyy-MM-dd HH:mm" in UTC */
+const fmtUtc = (d) =>
+  `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ` +
+  `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+
 const COLORS = [
   "#22c55e", "#38bdf8", "#f97316", "#a78bfa", "#f43f5e",
   "#eab308", "#06b6d4", "#ec4899", "#14b8a6", "#8b5cf6",
@@ -96,18 +110,19 @@ function buildBuckets(prodData, consData) {
   for (const p of points) {
     const key = floor(p.t);
     if (!buckets.has(key)) {
-      buckets.set(key, { start: key, end: key + bucketMs, prod: 0, cons: 0 });
+      buckets.set(key, { start: key, end: key + bucketMs, prod: 0, cons: 0, sc: 0 });
     }
     const b = buckets.get(key);
     b.prod += p.prod;
     b.cons += p.cons;
+    // Spec: SC = min(prod, cons) per timestamp (same as UC2EnergyReport)
+    b.sc   += Math.min(p.prod, p.cons);
   }
 
   return [...buckets.values()]
     .sort((a, b) => a.start - b.start)
     .map((b) => {
-      const sc = Math.min(b.prod, b.cons);
-      const pct = b.cons > 0 ? (sc / b.cons) * 100 : 0;
+      const pct = b.cons > 0 ? (b.sc / b.cons) * 100 : 0;
       return { start: b.start, end: b.end, pct };
     });
 }
@@ -205,15 +220,15 @@ const LayerLegend = ({ enabled }) => (
 /* ─────────────────────────────────────────────────────────────
    MAIN COMPONENT
 ───────────────────────────────────────────────────────────── */
-export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "" }) {
+export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "", unit = null }) {
   const [layerEnabled, setLayerEnabled] = useState(true);
 
   const chartData = useMemo(() => ({
     datasets: datasets.map((ds, i) => ({
       label: ds.label,
       data: (ds.data || []).map((p) => ({ x: new Date(p.t), y: p.y })),
-      borderColor: COLORS[i % COLORS.length],
-      backgroundColor: COLORS[i % COLORS.length],
+      borderColor: SERIES_COLORS[ds.label] || COLORS[i % COLORS.length],
+      backgroundColor: SERIES_COLORS[ds.label] || COLORS[i % COLORS.length],
       borderWidth: 2.8,
       pointRadius: 0,
       pointHoverRadius: 0,
@@ -240,9 +255,13 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
       legend: { position: "top", labels: { boxWidth: 10, boxHeight: 10 } },
       tooltip: {
         callbacks: {
+          title: (items) => {
+            const x = items?.[0]?.parsed?.x;
+            return x == null ? "" : `${fmtUtc(new Date(x))} UTC`;
+          },
           label: (ctx) => {
             const val = ctx.parsed?.y ?? 0;
-            return ` ${ctx.dataset.label}: ${val.toFixed(2)}`;
+            return ` ${ctx.dataset.label}: ${val.toFixed(2)}${unit ? ` ${unit}` : ""}`;
           },
         },
       },
@@ -259,28 +278,28 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
           color: "#334155",
           autoSkip: true,
           major: { enabled: true },
+          // Labels in UTC — same clock as the solar-hour logic and the report
           callback: (value) => {
             const d = new Date(value);
             if (Number.isNaN(d.getTime())) return value;
-            const hh = d.getHours();
-            const mm = d.getMinutes();
+            const hh = d.getUTCHours();
+            const mm = d.getUTCMinutes();
             if (hh === 0 && mm === 0) {
-              const yyyy = d.getFullYear();
-              const mo = String(d.getMonth() + 1).padStart(2, "0");
-              const dd = String(d.getDate()).padStart(2, "0");
-              return `${yyyy}-${mo}-${dd}`;
+              return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
             }
-            return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+            return `${pad2(hh)}:${pad2(mm)}`;
           },
         },
+        title: { display: true, text: "Time (UTC)", color: "#94a3b8", font: { size: 10 } },
         grid: { color: "rgba(148,163,184,0.25)" },
       },
       y: {
         grid: { color: "rgba(148,163,184,0.25)" },
         ticks: { color: "#334155" },
+        title: { display: !!unit, text: unit || "", color: "#94a3b8", font: { size: 10 } },
       },
     },
-  }), [layerEnabled, layerAvailable, buckets]);
+  }), [layerEnabled, layerAvailable, buckets, unit]);
 
   return (
     <div

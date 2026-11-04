@@ -50,6 +50,7 @@ const portoAggregatesSlice = createSlice({
     seriesByMeasurement: {}, // { Grid: [{t,y}...], Total_Consumption: ... }
     metaByMeasurement: {},   // { Grid: {unit}, ... }
     loading: false,
+    pendingCount: 0, // number of in-flight requests (one per measurement)
     error: null,
   },
   reducers: {
@@ -60,18 +61,22 @@ const portoAggregatesSlice = createSlice({
     },
   },
   extraReducers: (b) => {
+    // loading stays true until ALL parallel measurement requests have settled
     b.addCase(fetchAggregateSeries.pending, (s) => {
+      s.pendingCount += 1;
       s.loading = true;
       s.error = null;
     });
     b.addCase(fetchAggregateSeries.fulfilled, (s, a) => {
-      s.loading = false;
+      s.pendingCount = Math.max(0, s.pendingCount - 1);
+      s.loading = s.pendingCount > 0;
       const { measurement, points, meta } = a.payload;
       s.seriesByMeasurement[measurement] = points;
       s.metaByMeasurement[measurement] = meta;
     });
     b.addCase(fetchAggregateSeries.rejected, (s, a) => {
-      s.loading = false;
+      s.pendingCount = Math.max(0, s.pendingCount - 1);
+      s.loading = s.pendingCount > 0;
       s.error = a.payload;
     });
   },

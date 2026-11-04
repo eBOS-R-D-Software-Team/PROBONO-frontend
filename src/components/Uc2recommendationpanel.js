@@ -22,7 +22,7 @@
  */
 
 import React, { useMemo } from "react";
-import { getSolarHours, isSolarHour, summariseSolarHours } from "./seasonalSolarHours.js";
+import { isSolarHour, summariseSolarHours } from "./seasonalSolarHours.js";
 
 /* ─────────────────────────────────────────────────────────────
    THRESHOLDS — partner-defined
@@ -186,8 +186,18 @@ const DonutGauge = ({ selfConsPct, gridPct, signal }) => {
   const R = 50, stroke = 11, circ = 2 * Math.PI * R;
   const renArc  = Math.min(selfConsPct / 100, 1) * circ;
   const gridArc = Math.min(gridPct / 100, 1) * circ;
+  const legendRow = (color, text) => (
+    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+      <span style={{ width: 8, height: 8, borderRadius: "50%", background: color, flexShrink: 0 }} />
+      <span style={{ fontSize: 11, color: "#475569", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+        {text}
+      </span>
+    </div>
+  );
   return (
-    <svg width={136} height={148} viewBox="0 0 136 148" style={{ flexShrink: 0 }}>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, flexShrink: 0 }}>
+    {/* ring + centre label only — legend lives below in HTML so it can't overlap the ring */}
+    <svg width={136} height={136} viewBox="0 0 136 136" style={{ display: "block" }}>
       <circle cx={68} cy={68} r={R} fill="none" stroke="#f1f5f9" strokeWidth={stroke} />
       <circle cx={68} cy={68} r={R} fill="none" stroke="#fb923c" strokeWidth={stroke}
         strokeDasharray={`${gridArc} ${circ - gridArc}`} strokeDashoffset={-renArc}
@@ -197,21 +207,18 @@ const DonutGauge = ({ selfConsPct, gridPct, signal }) => {
         strokeDasharray={`${renArc} ${circ - renArc}`} strokeDashoffset={0}
         strokeLinecap="butt" transform="rotate(-90 68 68)"
         style={{ transition: "stroke-dasharray 0.8s ease" }} />
-      <text x={68} y={62} textAnchor="middle" fontSize={22} fontWeight={700}
+      <text x={68} y={70} textAnchor="middle" fontSize={22} fontWeight={700}
         fill={signal.color} fontFamily="system-ui,-apple-system,sans-serif">
         {fmt(selfConsPct, 0)}%
       </text>
-      <text x={68} y={76} textAnchor="middle" fontSize={9} fill="#94a3b8"
+      <text x={68} y={85} textAnchor="middle" fontSize={9} fill="#94a3b8"
         fontFamily="system-ui,-apple-system,sans-serif">Self-cons.</text>
-      <circle cx={16} cy={112} r={4} fill={signal.color} />
-      <text x={24} y={116} fontSize={9} fill="#475569" fontFamily="system-ui,-apple-system,sans-serif">
-        Self-cons. {fmt(selfConsPct, 0)}%
-      </text>
-      <circle cx={16} cy={128} r={4} fill="#fb923c" />
-      <text x={24} y={132} fontSize={9} fill="#475569" fontFamily="system-ui,-apple-system,sans-serif">
-        Grid {fmt(gridPct, 0)}%
-      </text>
     </svg>
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, alignSelf: "stretch", paddingLeft: 12 }}>
+      {legendRow(signal.color, `Self-cons. ${fmt(selfConsPct, 0)}%`)}
+      {legendRow("#fb923c", `Grid ${fmt(gridPct, 0)}%`)}
+    </div>
+    </div>
   );
 };
 
@@ -370,9 +377,19 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
     const avgGridFull = avg(gridData);
     const avgConsFull = avg(consData);
 
-    if (!avgCons || avgCons === 0) return null;
+    // Spec definition, identical to UC2EnergyReport "seasonal solar hours" KPI:
+    //   SC% = Σ min(prod, cons) / Σ cons   (per timestamp, solar hours only)
+    const prodMap = new Map(prodData.map((p) => [p.t, p.y || 0]));
+    let scSum = 0, consSum = 0;
+    for (const p of consData) {
+      if (!isSolarHour(new Date(p.t))) continue;
+      const c = p.y || 0;
+      scSum   += Math.min(prodMap.get(p.t) || 0, c);
+      consSum += c;
+    }
+    if (consSum <= 0) return null;
 
-    const selfConsPct = Math.min(100, Math.max(0, (avgProd / avgCons) * 100));
+    const selfConsPct = Math.min(100, Math.max(0, (scSum / consSum) * 100));
     const gridPct     = Math.max(0, 100 - selfConsPct);
     const level       = getLevel(selfConsPct, avgGridFull);
     const signal      = SIGNAL[level];
@@ -395,7 +412,7 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
 
   const {
     selfConsPct, gridPct, level, signal, recs,
-    avgProd, avgCons, avgConsFull, avgGridFull,
+    avgProd, avgCons,
     solarHoursPct, days, seasons,
   } = analysis;
 
@@ -451,8 +468,8 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Pill label="Self-consumption (solar hrs)" value={`${fmt(selfConsPct)}%`}     valueColor={signal.color} />
             <Pill label="Grid (solar hrs)"             value={`${fmt(gridPct)}%`}          valueColor="#fb923c" />
-            <Pill label="Avg Production"               value={`${fmt(avgProd, 0)} kW`}     valueColor="#64748b" />
-            <Pill label="Avg Consumption"              value={`${fmt(avgConsFull, 0)} kW`} valueColor="#64748b" />
+            <Pill label="Avg Production (solar hrs)"   value={`${fmt(avgProd, 0)} kW`}     valueColor="#64748b" />
+            <Pill label="Avg Consumption (solar hrs)"  value={`${fmt(avgCons, 0)} kW`}     valueColor="#64748b" />
           </div>
         </div>
 
@@ -472,7 +489,8 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
           margin: "12px 0 0", fontSize: 10, color: "#94a3b8",
           borderTop: "1px solid #f1f5f9", paddingTop: 10,
         }}>
-          ℹ️ Self-consumption % is calculated from the average of seasonal solar-hour readings only.
+          ℹ️ Self-consumption % = Σ min(production, consumption) / Σ consumption over seasonal
+          solar-hour readings — the same definition as the UC2 Energy Report.
           Solar-window boundaries: winter 09–17,
           spring 08–18, summer 07–19, autumn 08–18.
           Thresholds (&lt; 20% / 20–40% / &gt; 40%) follow the UC2 spec (rev. 2026-04-17).

@@ -1,0 +1,509 @@
+diff --git a/src/components/Portoaggregatesgraphwithlayer.js b/src/components/Portoaggregatesgraphwithlayer.js
+index cf411b0..4d9ba97 100644
+--- a/src/components/Portoaggregatesgraphwithlayer.js
++++ b/src/components/Portoaggregatesgraphwithlayer.js
+@@ -38,6 +38,20 @@ ChartJS.register(
+   TimeScale
+ );
+ 
++/* Fixed colour per measurement (blue / orange / purple) — stable across queries
++   and never green, so lines stay readable on top of the green layer. */
++const SERIES_COLORS = {
++  Total_Consumption: "#2563eb", // blue
++  Total_Production:  "#f97316", // orange
++  Grid:              "#7c3aed", // purple
++};
++
++const pad2 = (n) => String(n).padStart(2, "0");
++/** "yyyy-MM-dd HH:mm" in UTC */
++const fmtUtc = (d) =>
++  `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ` +
++  `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
++
+ const COLORS = [
+   "#22c55e", "#38bdf8", "#f97316", "#a78bfa", "#f43f5e",
+   "#eab308", "#06b6d4", "#ec4899", "#14b8a6", "#8b5cf6",
+@@ -96,18 +110,19 @@ function buildBuckets(prodData, consData) {
+   for (const p of points) {
+     const key = floor(p.t);
+     if (!buckets.has(key)) {
+-      buckets.set(key, { start: key, end: key + bucketMs, prod: 0, cons: 0 });
++      buckets.set(key, { start: key, end: key + bucketMs, prod: 0, cons: 0, sc: 0 });
+     }
+     const b = buckets.get(key);
+     b.prod += p.prod;
+     b.cons += p.cons;
++    // Spec: SC = min(prod, cons) per timestamp (same as UC2EnergyReport)
++    b.sc   += Math.min(p.prod, p.cons);
+   }
+ 
+   return [...buckets.values()]
+     .sort((a, b) => a.start - b.start)
+     .map((b) => {
+-      const sc = Math.min(b.prod, b.cons);
+-      const pct = b.cons > 0 ? (sc / b.cons) * 100 : 0;
++      const pct = b.cons > 0 ? (b.sc / b.cons) * 100 : 0;
+       return { start: b.start, end: b.end, pct };
+     });
+ }
+@@ -205,15 +220,15 @@ const LayerLegend = ({ enabled }) => (
+ /* ─────────────────────────────────────────────────────────────
+    MAIN COMPONENT
+ ───────────────────────────────────────────────────────────── */
+-export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "" }) {
++export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "", unit = null }) {
+   const [layerEnabled, setLayerEnabled] = useState(true);
+ 
+   const chartData = useMemo(() => ({
+     datasets: datasets.map((ds, i) => ({
+       label: ds.label,
+       data: (ds.data || []).map((p) => ({ x: new Date(p.t), y: p.y })),
+-      borderColor: COLORS[i % COLORS.length],
+-      backgroundColor: COLORS[i % COLORS.length],
++      borderColor: SERIES_COLORS[ds.label] || COLORS[i % COLORS.length],
++      backgroundColor: SERIES_COLORS[ds.label] || COLORS[i % COLORS.length],
+       borderWidth: 2.8,
+       pointRadius: 0,
+       pointHoverRadius: 0,
+@@ -240,9 +255,13 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
+       legend: { position: "top", labels: { boxWidth: 10, boxHeight: 10 } },
+       tooltip: {
+         callbacks: {
++          title: (items) => {
++            const x = items?.[0]?.parsed?.x;
++            return x == null ? "" : `${fmtUtc(new Date(x))} UTC`;
++          },
+           label: (ctx) => {
+             const val = ctx.parsed?.y ?? 0;
+-            return ` ${ctx.dataset.label}: ${val.toFixed(2)}`;
++            return ` ${ctx.dataset.label}: ${val.toFixed(2)}${unit ? ` ${unit}` : ""}`;
+           },
+         },
+       },
+@@ -259,28 +278,28 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
+           color: "#334155",
+           autoSkip: true,
+           major: { enabled: true },
++          // Labels in UTC — same clock as the solar-hour logic and the report
+           callback: (value) => {
+             const d = new Date(value);
+             if (Number.isNaN(d.getTime())) return value;
+-            const hh = d.getHours();
+-            const mm = d.getMinutes();
++            const hh = d.getUTCHours();
++            const mm = d.getUTCMinutes();
+             if (hh === 0 && mm === 0) {
+-              const yyyy = d.getFullYear();
+-              const mo = String(d.getMonth() + 1).padStart(2, "0");
+-              const dd = String(d.getDate()).padStart(2, "0");
+-              return `${yyyy}-${mo}-${dd}`;
++              return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+             }
+-            return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
++            return `${pad2(hh)}:${pad2(mm)}`;
+           },
+         },
++        title: { display: true, text: "Time (UTC)", color: "#94a3b8", font: { size: 10 } },
+         grid: { color: "rgba(148,163,184,0.25)" },
+       },
+       y: {
+         grid: { color: "rgba(148,163,184,0.25)" },
+         ticks: { color: "#334155" },
++        title: { display: !!unit, text: unit || "", color: "#94a3b8", font: { size: 10 } },
+       },
+     },
+-  }), [layerEnabled, layerAvailable, buckets]);
++  }), [layerEnabled, layerAvailable, buckets, unit]);
+ 
+   return (
+     <div
+diff --git a/src/components/Uc2energyreport.js b/src/components/Uc2energyreport.js
+index f5c8e48..7e01bcd 100644
+--- a/src/components/Uc2energyreport.js
++++ b/src/components/Uc2energyreport.js
+@@ -34,7 +34,20 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
+ /* ─────────────────────────────────────────────────────────────
+    CONFIG
+ ───────────────────────────────────────────────────────────── */
+-const INTERVAL_HOURS = 0.25;
++/** Fallback reading interval (15 min) — used only if it can't be detected */
++const DEFAULT_INTERVAL_HOURS = 0.25;
++
++/** Detect the reading interval (hours) from the median gap between timestamps */
++function detectIntervalHours(instants) {
++  const gaps = [];
++  for (let k = 1; k < instants.length; k++) {
++    const g = (instants[k].t - instants[k - 1].t) / 3_600_000;
++    if (g > 0 && Number.isFinite(g)) gaps.push(g);
++  }
++  if (!gaps.length) return DEFAULT_INTERVAL_HOURS;
++  gaps.sort((a, b) => a - b);
++  return gaps[Math.floor(gaps.length / 2)];
++}
+ 
+ const COLORS = {
+   selfCons: "#22c55e",
+@@ -79,8 +92,8 @@ function computeInstants(prodData, consData) {
+   });
+ }
+ 
+-const energyKwh = (instants, key) =>
+-  instants.reduce((s, i) => s + i[key] * INTERVAL_HOURS, 0);
++const energyKwh = (instants, key, ih) =>
++  instants.reduce((s, i) => s + i[key] * ih, 0);
+ 
+ function dayOfWeekProfile(instants, key) {
+   const buckets = Array.from({ length: 7 }, () => []);
+@@ -90,17 +103,17 @@ function dayOfWeekProfile(instants, key) {
+   );
+ }
+ 
+-function groupBy(instants, getKey) {
++function groupBy(instants, getKey, ih) {
+   const map = new Map();
+   for (const i of instants) {
+     const k = getKey(i.t);
+     if (!map.has(k)) map.set(k, { key: k, sc: 0, grid: 0, cons: 0, prod: 0, surplus: 0 });
+     const g = map.get(k);
+-    g.sc      += i.sc      * INTERVAL_HOURS;
+-    g.grid    += i.grid    * INTERVAL_HOURS;
+-    g.cons    += i.cons    * INTERVAL_HOURS;
+-    g.prod    += i.prod    * INTERVAL_HOURS;
+-    g.surplus += i.surplus * INTERVAL_HOURS;
++    g.sc      += i.sc      * ih;
++    g.grid    += i.grid    * ih;
++    g.cons    += i.cons    * ih;
++    g.prod    += i.prod    * ih;
++    g.surplus += i.surplus * ih;
+   }
+   return [...map.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
+ }
+@@ -166,20 +179,23 @@ const UC2EnergyReport = ({ datasets = [], startDate, endDate }) => {
+     const instants = computeInstants(prodData, consData);
+     if (!instants.length) return null;
+ 
++    // Reading interval detected from the data (15 min expected)
++    const ih = detectIntervalHours(instants);
++
+     // Energy totals (kWh internally)
+-    const totalCons    = energyKwh(instants, "cons");
+-    const totalProd    = energyKwh(instants, "prod");
+-    const totalSc      = energyKwh(instants, "sc");
+-    const totalGrid    = energyKwh(instants, "grid");
+-    const totalSurplus = energyKwh(instants, "surplus");
++    const totalCons    = energyKwh(instants, "cons", ih);
++    const totalProd    = energyKwh(instants, "prod", ih);
++    const totalSc      = energyKwh(instants, "sc", ih);
++    const totalGrid    = energyKwh(instants, "grid", ih);
++    const totalSurplus = energyKwh(instants, "surplus", ih);
+ 
+     // Self-consumption %
+     const scPctOverall = totalCons > 0 ? (totalSc / totalCons) * 100 : 0;
+ 
+     // Seasonal solar-hours filter
+     const solarInstants  = instants.filter((i) => isSolarHour(i.t));
+-    const totalConsSolar = energyKwh(solarInstants, "cons");
+-    const totalScSolar   = energyKwh(solarInstants, "sc");
++    const totalConsSolar = energyKwh(solarInstants, "cons", ih);
++    const totalScSolar   = energyKwh(solarInstants, "sc", ih);
+     const scPctSolar     = totalConsSolar > 0 ? (totalScSolar / totalConsSolar) * 100 : 0;
+ 
+     // Day-of-week profiles (kW — power averages)
+@@ -191,13 +207,14 @@ const UC2EnergyReport = ({ datasets = [], startDate, endDate }) => {
+     );
+ 
+     // Period breakdowns (kWh internally, rendered as MWh)
+-    const daily   = groupBy(instants, dayKey);
+-    const weekly  = groupBy(instants, weekKey);
+-    const monthly = groupBy(instants, monthKey);
++    const daily   = groupBy(instants, dayKey, ih);
++    const weekly  = groupBy(instants, weekKey, ih);
++    const monthly = groupBy(instants, monthKey, ih);
+ 
+     const seasons = summariseSolarHours(startDate, endDate);
+ 
+     return {
++      intervalMin: Math.round(ih * 60),
+       totalCons, totalProd, totalSc, totalGrid, totalSurplus,
+       scPctOverall, scPctSolar,
+       dowProd, dowCons, dowSc, dowScPct,
+@@ -622,6 +639,7 @@ const UC2EnergyReport = ({ datasets = [], startDate, endDate }) => {
+         }}>
+           ℹ️ All energy values presented in MWh (kWh shown as sublabel on totals). Day-of-week figures are
+           power averages in kW. Self-consumption per timestamp is computed as min(production, consumption).
++          Energy = power × reading interval ({report.intervalMin} min, detected from the data). All times in UTC.
+           Seasonal solar hours applied : winter 09–17,
+           spring 08–18, summer 07–19, autumn 08–18.
+         </p>
+diff --git a/src/components/Uc2recommendationpanel.js b/src/components/Uc2recommendationpanel.js
+index 93b601e..12c6240 100644
+--- a/src/components/Uc2recommendationpanel.js
++++ b/src/components/Uc2recommendationpanel.js
+@@ -22,7 +22,7 @@
+  */
+ 
+ import React, { useMemo } from "react";
+-import { getSolarHours, isSolarHour, summariseSolarHours } from "./seasonalSolarHours.js";
++import { isSolarHour, summariseSolarHours } from "./seasonalSolarHours.js";
+ 
+ /* ─────────────────────────────────────────────────────────────
+    THRESHOLDS — partner-defined
+@@ -186,8 +186,18 @@ const DonutGauge = ({ selfConsPct, gridPct, signal }) => {
+   const R = 50, stroke = 11, circ = 2 * Math.PI * R;
+   const renArc  = Math.min(selfConsPct / 100, 1) * circ;
+   const gridArc = Math.min(gridPct / 100, 1) * circ;
++  const legendRow = (color, text) => (
++    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
++      <span style={{ width: 8, height: 8, borderRadius: "50%", background: color, flexShrink: 0 }} />
++      <span style={{ fontSize: 11, color: "#475569", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
++        {text}
++      </span>
++    </div>
++  );
+   return (
+-    <svg width={136} height={148} viewBox="0 0 136 148" style={{ flexShrink: 0 }}>
++    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, flexShrink: 0 }}>
++    {/* ring + centre label only — legend lives below in HTML so it can't overlap the ring */}
++    <svg width={136} height={136} viewBox="0 0 136 136" style={{ display: "block" }}>
+       <circle cx={68} cy={68} r={R} fill="none" stroke="#f1f5f9" strokeWidth={stroke} />
+       <circle cx={68} cy={68} r={R} fill="none" stroke="#fb923c" strokeWidth={stroke}
+         strokeDasharray={`${gridArc} ${circ - gridArc}`} strokeDashoffset={-renArc}
+@@ -197,21 +207,18 @@ const DonutGauge = ({ selfConsPct, gridPct, signal }) => {
+         strokeDasharray={`${renArc} ${circ - renArc}`} strokeDashoffset={0}
+         strokeLinecap="butt" transform="rotate(-90 68 68)"
+         style={{ transition: "stroke-dasharray 0.8s ease" }} />
+-      <text x={68} y={62} textAnchor="middle" fontSize={22} fontWeight={700}
++      <text x={68} y={70} textAnchor="middle" fontSize={22} fontWeight={700}
+         fill={signal.color} fontFamily="system-ui,-apple-system,sans-serif">
+         {fmt(selfConsPct, 0)}%
+       </text>
+-      <text x={68} y={76} textAnchor="middle" fontSize={9} fill="#94a3b8"
++      <text x={68} y={85} textAnchor="middle" fontSize={9} fill="#94a3b8"
+         fontFamily="system-ui,-apple-system,sans-serif">Self-cons.</text>
+-      <circle cx={16} cy={112} r={4} fill={signal.color} />
+-      <text x={24} y={116} fontSize={9} fill="#475569" fontFamily="system-ui,-apple-system,sans-serif">
+-        Self-cons. {fmt(selfConsPct, 0)}%
+-      </text>
+-      <circle cx={16} cy={128} r={4} fill="#fb923c" />
+-      <text x={24} y={132} fontSize={9} fill="#475569" fontFamily="system-ui,-apple-system,sans-serif">
+-        Grid {fmt(gridPct, 0)}%
+-      </text>
+     </svg>
++    <div style={{ display: "flex", flexDirection: "column", gap: 4, alignSelf: "stretch", paddingLeft: 12 }}>
++      {legendRow(signal.color, `Self-cons. ${fmt(selfConsPct, 0)}%`)}
++      {legendRow("#fb923c", `Grid ${fmt(gridPct, 0)}%`)}
++    </div>
++    </div>
+   );
+ };
+ 
+@@ -370,9 +377,19 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
+     const avgGridFull = avg(gridData);
+     const avgConsFull = avg(consData);
+ 
+-    if (!avgCons || avgCons === 0) return null;
+-
+-    const selfConsPct = Math.min(100, Math.max(0, (avgProd / avgCons) * 100));
++    // Spec definition, identical to UC2EnergyReport "seasonal solar hours" KPI:
++    //   SC% = Σ min(prod, cons) / Σ cons   (per timestamp, solar hours only)
++    const prodMap = new Map(prodData.map((p) => [p.t, p.y || 0]));
++    let scSum = 0, consSum = 0;
++    for (const p of consData) {
++      if (!isSolarHour(new Date(p.t))) continue;
++      const c = p.y || 0;
++      scSum   += Math.min(prodMap.get(p.t) || 0, c);
++      consSum += c;
++    }
++    if (consSum <= 0) return null;
++
++    const selfConsPct = Math.min(100, Math.max(0, (scSum / consSum) * 100));
+     const gridPct     = Math.max(0, 100 - selfConsPct);
+     const level       = getLevel(selfConsPct, avgGridFull);
+     const signal      = SIGNAL[level];
+@@ -395,7 +412,7 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
+ 
+   const {
+     selfConsPct, gridPct, level, signal, recs,
+-    avgProd, avgCons, avgConsFull, avgGridFull,
++    avgProd, avgCons,
+     solarHoursPct, days, seasons,
+   } = analysis;
+ 
+@@ -451,8 +468,8 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
+           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+             <Pill label="Self-consumption (solar hrs)" value={`${fmt(selfConsPct)}%`}     valueColor={signal.color} />
+             <Pill label="Grid (solar hrs)"             value={`${fmt(gridPct)}%`}          valueColor="#fb923c" />
+-            <Pill label="Avg Production"               value={`${fmt(avgProd, 0)} kW`}     valueColor="#64748b" />
+-            <Pill label="Avg Consumption"              value={`${fmt(avgConsFull, 0)} kW`} valueColor="#64748b" />
++            <Pill label="Avg Production (solar hrs)"   value={`${fmt(avgProd, 0)} kW`}     valueColor="#64748b" />
++            <Pill label="Avg Consumption (solar hrs)"  value={`${fmt(avgCons, 0)} kW`}     valueColor="#64748b" />
+           </div>
+         </div>
+ 
+@@ -472,7 +489,8 @@ const UC2RecommendationPanel = ({ datasets = [], startDate, endDate }) => {
+           margin: "12px 0 0", fontSize: 10, color: "#94a3b8",
+           borderTop: "1px solid #f1f5f9", paddingTop: 10,
+         }}>
+-          ℹ️ Self-consumption % is calculated from the average of seasonal solar-hour readings only.
++          ℹ️ Self-consumption % = Σ min(production, consumption) / Σ consumption over seasonal
++          solar-hour readings — the same definition as the UC2 Energy Report.
+           Solar-window boundaries: winter 09–17,
+           spring 08–18, summer 07–19, autumn 08–18.
+           Thresholds (&lt; 20% / 20–40% / &gt; 40%) follow the UC2 spec (rev. 2026-04-17).
+diff --git a/src/reducers/portoAggregatesSlice.js b/src/reducers/portoAggregatesSlice.js
+index cb01afc..24b773a 100644
+--- a/src/reducers/portoAggregatesSlice.js
++++ b/src/reducers/portoAggregatesSlice.js
+@@ -50,6 +50,7 @@ const portoAggregatesSlice = createSlice({
+     seriesByMeasurement: {}, // { Grid: [{t,y}...], Total_Consumption: ... }
+     metaByMeasurement: {},   // { Grid: {unit}, ... }
+     loading: false,
++    pendingCount: 0, // number of in-flight requests (one per measurement)
+     error: null,
+   },
+   reducers: {
+@@ -60,18 +61,22 @@ const portoAggregatesSlice = createSlice({
+     },
+   },
+   extraReducers: (b) => {
++    // loading stays true until ALL parallel measurement requests have settled
+     b.addCase(fetchAggregateSeries.pending, (s) => {
++      s.pendingCount += 1;
+       s.loading = true;
+       s.error = null;
+     });
+     b.addCase(fetchAggregateSeries.fulfilled, (s, a) => {
+-      s.loading = false;
++      s.pendingCount = Math.max(0, s.pendingCount - 1);
++      s.loading = s.pendingCount > 0;
+       const { measurement, points, meta } = a.payload;
+       s.seriesByMeasurement[measurement] = points;
+       s.metaByMeasurement[measurement] = meta;
+     });
+     b.addCase(fetchAggregateSeries.rejected, (s, a) => {
+-      s.loading = false;
++      s.pendingCount = Math.max(0, s.pendingCount - 1);
++      s.loading = s.pendingCount > 0;
+       s.error = a.payload;
+     });
+   },
+diff --git a/src/views/PortoAggregatesExplorer.js b/src/views/PortoAggregatesExplorer.js
+index 529b147..25cb1b3 100644
+--- a/src/views/PortoAggregatesExplorer.js
++++ b/src/views/PortoAggregatesExplorer.js
+@@ -181,6 +181,17 @@ const LoadingOverlay = ({ text = "Loading aggregates data..." }) => (
+ /* helpers */
+ const toISO = (d) => new Date(d).toISOString();
+ 
++/*
++ * The data, solar-hour logic and chart labels are all in UTC.
++ * rsuite's DatePicker always displays browser-local time, so we shift the
++ * value for display only: the picker shows UTC wall-clock time, while the
++ * state (start/end) keeps the real UTC instant.
++ */
++const utcToPicker = (d) =>
++  d ? new Date(d.getTime() + d.getTimezoneOffset() * 60000) : d;
++const pickerToUtc = (d) =>
++  d ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : d;
++
+ /* ───────── main component ───────── */
+ 
+ const PortoAggregatesExplorer = () => {
+@@ -190,7 +201,7 @@ const PortoAggregatesExplorer = () => {
+   const navigate = useNavigate();
+   const labName = location.state?.labName;
+ 
+-  const { seriesByMeasurement, loading, error } = useSelector(
++  const { seriesByMeasurement, metaByMeasurement, loading, error } = useSelector(
+     (s) => s.portoAggregates
+   );
+ 
+@@ -274,7 +285,7 @@ const PortoAggregatesExplorer = () => {
+       if (total === 0) {
+         openPopup(
+           "No data for this period",
+-          "No points were found.\n\nTip: your sample data starts at 2025-12-01, so try a range around that date.",
++          "No data points were found for this period.\n\nData is available from 2025-12-01 onwards.",
+           "info"
+         );
+       }
+@@ -290,13 +301,24 @@ const PortoAggregatesExplorer = () => {
+     }
+   };
+ 
++  // Fixed order (MEASUREMENTS) so series order/colours never depend on
++  // which network response arrived first.
+   const datasets = useMemo(() => {
+-    return Object.entries(seriesByMeasurement || {}).filter(([name]) => queriedMeasurements.includes(name)).map(([name, points]) => ({
+-      label: name,
+-      data: points,
+-    }));
++    return MEASUREMENTS
++      .filter((m) => queriedMeasurements.includes(m) && seriesByMeasurement?.[m])
++      .map((m) => ({ label: m, data: seriesByMeasurement[m] }));
+   }, [seriesByMeasurement, queriedMeasurements]);
+ 
++  // Unit reported by the API (shown on the chart axis when all series agree)
++  const unit = useMemo(() => {
++    const units = [
++      ...new Set(
++        datasets.map((d) => metaByMeasurement?.[d.label]?.unit).filter(Boolean)
++      ),
++    ];
++    return units.length === 1 ? units[0] : null;
++  }, [datasets, metaByMeasurement]);
++
+   /* Google Map */
+   useEffect(() => {
+     const init = () => {
+@@ -446,12 +468,12 @@ const PortoAggregatesExplorer = () => {
+                 color: "#475569",
+               }}
+             >
+-              Start Time
++              Start Time (UTC)
+             </label>
+             <DatePicker
+               format="yyyy-MM-dd HH:mm:ss"
+-              value={start}
+-              onChange={(value) => value && setStart(value)}
++              value={utcToPicker(start)}
++              onChange={(value) => value && setStart(pickerToUtc(value))}
+               style={{ width: 220 }}
+             />
+           </div>
+@@ -466,12 +488,12 @@ const PortoAggregatesExplorer = () => {
+                 color: "#475569",
+               }}
+             >
+-              End Time
++              End Time (UTC)
+             </label>
+             <DatePicker
+               format="yyyy-MM-dd HH:mm:ss"
+-              value={end}
+-              onChange={(value) => value && setEnd(value)}
++              value={utcToPicker(end)}
++              onChange={(value) => value && setEnd(pickerToUtc(value))}
+               style={{ width: 220 }}
+             />
+           </div>
+@@ -530,8 +552,8 @@ const PortoAggregatesExplorer = () => {
+           }}
+         >
+           <strong style={{ fontWeight: 600 }}>No aggregates points</strong>{" "}
+-          were returned for the selected time range. Try a range around{" "}
+-          <strong>2025-12-01</strong>.
++          were returned for the selected time range. Data is available from{" "}
++          <strong>2025-12-01</strong> onwards.
+         </div>
+       )}
+ 
+@@ -540,6 +562,7 @@ const PortoAggregatesExplorer = () => {
+         <div style={{ marginTop: 8 }}>
+           <Portoaggregatesgraphwithlayer
+             datasets={datasets}
++            unit={unit}
+             title="Porto — Aggregates (Grid / Total_Consumption / Total_Production)"
+           />
+ 

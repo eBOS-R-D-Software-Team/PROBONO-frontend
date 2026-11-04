@@ -181,6 +181,17 @@ const LoadingOverlay = ({ text = "Loading aggregates data..." }) => (
 /* helpers */
 const toISO = (d) => new Date(d).toISOString();
 
+/*
+ * The data, solar-hour logic and chart labels are all in UTC.
+ * rsuite's DatePicker always displays browser-local time, so we shift the
+ * value for display only: the picker shows UTC wall-clock time, while the
+ * state (start/end) keeps the real UTC instant.
+ */
+const utcToPicker = (d) =>
+  d ? new Date(d.getTime() + d.getTimezoneOffset() * 60000) : d;
+const pickerToUtc = (d) =>
+  d ? new Date(d.getTime() - d.getTimezoneOffset() * 60000) : d;
+
 /* ───────── main component ───────── */
 
 const PortoAggregatesExplorer = () => {
@@ -190,7 +201,7 @@ const PortoAggregatesExplorer = () => {
   const navigate = useNavigate();
   const labName = location.state?.labName;
 
-  const { seriesByMeasurement, loading, error } = useSelector(
+  const { seriesByMeasurement, metaByMeasurement, loading, error } = useSelector(
     (s) => s.portoAggregates
   );
 
@@ -274,7 +285,7 @@ const PortoAggregatesExplorer = () => {
       if (total === 0) {
         openPopup(
           "No data for this period",
-          "No points were found.\n\nTip: your sample data starts at 2025-12-01, so try a range around that date.",
+          "No data points were found for this period.\n\nData is available from 2025-12-01 onwards.",
           "info"
         );
       }
@@ -290,12 +301,23 @@ const PortoAggregatesExplorer = () => {
     }
   };
 
+  // Fixed order (MEASUREMENTS) so series order/colours never depend on
+  // which network response arrived first.
   const datasets = useMemo(() => {
-    return Object.entries(seriesByMeasurement || {}).filter(([name]) => queriedMeasurements.includes(name)).map(([name, points]) => ({
-      label: name,
-      data: points,
-    }));
+    return MEASUREMENTS
+      .filter((m) => queriedMeasurements.includes(m) && seriesByMeasurement?.[m])
+      .map((m) => ({ label: m, data: seriesByMeasurement[m] }));
   }, [seriesByMeasurement, queriedMeasurements]);
+
+  // Unit reported by the API (shown on the chart axis when all series agree)
+  const unit = useMemo(() => {
+    const units = [
+      ...new Set(
+        datasets.map((d) => metaByMeasurement?.[d.label]?.unit).filter(Boolean)
+      ),
+    ];
+    return units.length === 1 ? units[0] : null;
+  }, [datasets, metaByMeasurement]);
 
   /* Google Map */
   useEffect(() => {
@@ -446,12 +468,12 @@ const PortoAggregatesExplorer = () => {
                 color: "#475569",
               }}
             >
-              Start Time
+              Start Time (UTC)
             </label>
             <DatePicker
               format="yyyy-MM-dd HH:mm:ss"
-              value={start}
-              onChange={(value) => value && setStart(value)}
+              value={utcToPicker(start)}
+              onChange={(value) => value && setStart(pickerToUtc(value))}
               style={{ width: 220 }}
             />
           </div>
@@ -466,12 +488,12 @@ const PortoAggregatesExplorer = () => {
                 color: "#475569",
               }}
             >
-              End Time
+              End Time (UTC)
             </label>
             <DatePicker
               format="yyyy-MM-dd HH:mm:ss"
-              value={end}
-              onChange={(value) => value && setEnd(value)}
+              value={utcToPicker(end)}
+              onChange={(value) => value && setEnd(pickerToUtc(value))}
               style={{ width: 220 }}
             />
           </div>
@@ -530,8 +552,8 @@ const PortoAggregatesExplorer = () => {
           }}
         >
           <strong style={{ fontWeight: 600 }}>No aggregates points</strong>{" "}
-          were returned for the selected time range. Try a range around{" "}
-          <strong>2025-12-01</strong>.
+          were returned for the selected time range. Data is available from{" "}
+          <strong>2025-12-01</strong> onwards.
         </div>
       )}
 
@@ -540,6 +562,7 @@ const PortoAggregatesExplorer = () => {
         <div style={{ marginTop: 8 }}>
           <Portoaggregatesgraphwithlayer
             datasets={datasets}
+            unit={unit}
             title="Porto — Aggregates (Grid / Total_Consumption / Total_Production)"
           />
 
