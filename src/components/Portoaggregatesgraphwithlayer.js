@@ -247,6 +247,20 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
 
   const layerAvailable = buckets.length > 0;
 
+  // Long ranges (>= 3 days, same threshold as the daily layer) get date ticks
+  // at UTC midnight instead of hourly ticks thinned out by autoSkip.
+  const longRange = useMemo(() => {
+    let min = Infinity, max = -Infinity;
+    for (const ds of datasets) {
+      for (const p of ds.data || []) {
+        const t = Date.parse(p.t);
+        if (t < min) min = t;
+        if (t > max) max = t;
+      }
+    }
+    return Number.isFinite(min) && max - min >= 3 * 86_400_000;
+  }, [datasets]);
+
   const options = useMemo(() => ({
     responsive: true,
     maintainAspectRatio: false,
@@ -273,7 +287,17 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
     scales: {
       x: {
         type: "time",
-        time: { unit: "hour", tooltipFormat: "yyyy-MM-dd HH:mm" },
+        time: { unit: longRange ? "day" : "hour", tooltipFormat: "yyyy-MM-dd HH:mm" },
+        // Long ranges: one tick per N days at UTC midnight (max ~16 labels)
+        afterBuildTicks: (axis) => {
+          if (!longRange) return;
+          const DAY = 86_400_000;
+          const first = Math.ceil(axis.min / DAY) * DAY;
+          const step = Math.max(1, Math.ceil((axis.max - first) / DAY / 16)) * DAY;
+          const ticks = [];
+          for (let t = first; t <= axis.max; t += step) ticks.push({ value: t });
+          axis.ticks = ticks;
+        },
         ticks: {
           color: "#334155",
           autoSkip: true,
@@ -282,6 +306,9 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
           callback: (value) => {
             const d = new Date(value);
             if (Number.isNaN(d.getTime())) return value;
+            if (longRange) {
+              return `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}`;
+            }
             const hh = d.getUTCHours();
             const mm = d.getUTCMinutes();
             if (hh === 0 && mm === 0) {
@@ -299,7 +326,7 @@ export default function PortoAggregatesGraphWithLayer({ datasets = [], title = "
         title: { display: !!unit, text: unit || "", color: "#94a3b8", font: { size: 10 } },
       },
     },
-  }), [layerEnabled, layerAvailable, buckets, unit]);
+  }), [layerEnabled, layerAvailable, buckets, unit, longRange]);
 
   return (
     <div
