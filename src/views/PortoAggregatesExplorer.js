@@ -10,6 +10,7 @@ import Portoaggregatesgraphwithlayer from "../components/Portoaggregatesgraphwit
 import UC2RecommendationPanel from "../components/Uc2recommendationpanel";
 import UC2EnergyReport from "../components/Uc2energyreport";
 
+
 import {
   MEASUREMENTS,
   fetchAggregateSeries,
@@ -208,6 +209,7 @@ const PortoAggregatesExplorer = () => {
   const [start, setStart] = useState(() => new Date("2025-12-01T00:00:00Z"));
   const [end, setEnd] = useState(() => new Date("2025-12-03T00:00:00Z"));
   const [hasQueried, setHasQueried] = useState(false);
+  const [queriedMeasurements, setQueriedMeasurements] = useState([]);
 
   // popup state
   const [popupOpen, setPopupOpen] = useState(false);
@@ -251,7 +253,7 @@ const PortoAggregatesExplorer = () => {
     }
 
     setHasQueried(true);
-    dispatch(clearSeries());
+    
 
     const startISO = toISO(start);
     const endISO = toISO(end);
@@ -262,6 +264,8 @@ const PortoAggregatesExplorer = () => {
           dispatch(fetchAggregateSeries({ measurement: m, startISO, endISO })).unwrap()
         )
       );
+
+      setQueriedMeasurements(list);
 
       const total = results.reduce(
         (sum, r) => sum + (r.points?.length || 0),
@@ -276,6 +280,8 @@ const PortoAggregatesExplorer = () => {
       }
     } catch (err) {
       console.error("[PortoAggregatesExplorer] fetch failed:", err);
+      dispatch(clearSeries());
+      setQueriedMeasurements([]);
       openPopup(
         "Failed to load data",
         "Something went wrong while loading the aggregates.\n\nPlease try again. If the problem persists, contact the administrator.",
@@ -285,11 +291,11 @@ const PortoAggregatesExplorer = () => {
   };
 
   const datasets = useMemo(() => {
-    return Object.entries(seriesByMeasurement || {}).map(([name, points]) => ({
+    return Object.entries(seriesByMeasurement || {}).filter(([name]) => queriedMeasurements.includes(name)).map(([name, points]) => ({
       label: name,
       data: points,
     }));
-  }, [seriesByMeasurement]);
+  }, [seriesByMeasurement, queriedMeasurements]);
 
   /* Google Map */
   useEffect(() => {
@@ -473,6 +479,7 @@ const PortoAggregatesExplorer = () => {
 
         <button
           className="confirm-button"
+          type="button"
           onClick={onConfirm}
           style={{
             border: "none",
