@@ -41,6 +41,7 @@ import PortoAggregatesExplorer from "./views/PortoAggregatesExplorer";
 import PortoNftKpiView from "./views/PortoNftKpiView";
 import PragueLivingLabExplorer from "./views/PragueLivingLabExplorer";
 import SumoSimulation from "./views/SumoSimulation";
+import CvsAias from './views/CvsAias';
 
 
 
@@ -80,6 +81,14 @@ function App() {
             element={
               <MainLayout>
                 <ListOfTools />
+              </MainLayout>
+            }
+          />
+        <Route
+            path="/cvs-aias"
+            element={
+              <MainLayout>
+                <CvsAias />
               </MainLayout>
             }
           />

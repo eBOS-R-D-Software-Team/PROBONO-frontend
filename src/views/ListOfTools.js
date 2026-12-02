@@ -208,7 +208,11 @@ const ListOfTools = () => {
       link: '/cvs',
       icon: ImSun
     },
-
+{
+      title: 'Vcomfort Sensor — AIAS (Final)',
+      link: '/cvs-aias',
+      icon: ImSun
+    },
     {
       title: 'Ventilation Assessment Tool',
       link: 'https://v26093.ita.es/VentilationTool_HMI/',
