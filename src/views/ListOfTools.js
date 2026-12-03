@@ -22,6 +22,7 @@ import EnergyClassLogo from '../assets/images/Energy_class_simulation_icon.png';
 import DownloadToolCard from "../components/DownloadToolCard";
 import HegrLogo from '../assets/images/picto_HEGR.png';
 import CoeurVertLogo from '../assets/images/coeurvert.svg';
+import renatafavicon from '../assets/images/renata-favicon.svg';
 import SumoIcon from '../assets/images/sumoicon.png';
 import ThermalComfortIcon from '../assets/images/2.png';
 
@@ -142,9 +143,19 @@ const ListOfTools = () => {
     },
 
     {
-      title: 'NovaDM',
+      title: 'RENATA',
       link: 'https://novadm.cds-probono.eu/',
-      icon: ImTree
+      icon: ({ size }) => (
+        <img
+          src={renatafavicon}
+          alt="RENATA"
+          style={{
+            width: size,
+            height: size,
+            objectFit: 'contain'
+          }}
+        />
+      ),
     },
 
     {
